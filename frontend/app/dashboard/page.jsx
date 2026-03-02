@@ -6,10 +6,13 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   BarChart3,
+  Clock3,
   CircleDollarSign,
+  Lightbulb,
   PieChart,
   Play,
   RefreshCw,
+  ShieldCheck,
   Target,
   Wallet,
 } from "lucide-react";
@@ -52,7 +55,26 @@ const defaultForm = {
   planId: "",
 };
 
+const defaultPlanner = {
+  income: "3000",
+  expenses: "2200",
+  safetyBuffer: "200",
+  goalMonths: "12",
+};
+
 const formatFlow = (value) => Number(value || 0).toFixed(2);
+const toNumber = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const csvEscape = (value) => {
+  const text = String(value ?? "");
+  if (text.includes(",") || text.includes("\n") || text.includes('"')) {
+    return `"${text.replace(/"/g, '""')}"`;
+  }
+  return text;
+};
 
 function PortfolioPie({ values }) {
   const total = values.reduce((sum, item) => sum + item.value, 0);
@@ -168,6 +190,8 @@ export default function Dashboard() {
   });
   const [history, setHistory] = useState([]);
   const [form, setForm] = useState(defaultForm);
+  const [planner, setPlanner] = useState(defaultPlanner);
+  const [activity, setActivity] = useState([]);
   const [subscriptionPlans, setSubscriptionPlans] = useState([]);
   const [plansLoading, setPlansLoading] = useState(false);
   const [activeAction, setActiveAction] = useState("");
@@ -209,6 +233,14 @@ export default function Dashboard() {
     setForm((prev) => ({ ...prev, [key]: event.target.value }));
   };
 
+  const onPlannerChange = (key) => (event) => {
+    setPlanner((prev) => ({ ...prev, [key]: event.target.value }));
+  };
+
+  const pushActivity = (item) => {
+    setActivity((prev) => [{ ...item, ts: Date.now() }, ...prev].slice(0, 12));
+  };
+
   const fetchDashboardData = async () => {
     if (!user?.addr) return;
 
@@ -235,14 +267,27 @@ export default function Dashboard() {
       setActiveAction(label);
       await fn();
       setStatus(`${label} completed successfully.`);
+      pushActivity({ label, status: "success" });
       if (shouldRefresh) {
         await fetchDashboardData();
       }
     } catch (e) {
       const message = e?.message || "Transaction failed.";
       setError(`${label} failed: ${message}`);
+      pushActivity({ label, status: "failed", details: message });
     } finally {
       setActiveAction("");
+    }
+  };
+
+  const runRegistrySync = async (fn, fallbackMessage) => {
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      console.error("Subscription registry sync failed", e);
+      setStatus(fallbackMessage);
+      return false;
     }
   };
 
@@ -259,6 +304,125 @@ export default function Dashboard() {
     ],
     [snapshot.vault, snapshot.invested, goalSavedTotal]
   );
+
+  const plannerSummary = useMemo(() => {
+    const income = toNumber(planner.income);
+    const expenses = toNumber(planner.expenses);
+    const safetyBuffer = toNumber(planner.safetyBuffer);
+    const goalMonths = Math.max(toNumber(planner.goalMonths), 1);
+    const freeCash = Math.max(income - expenses - safetyBuffer, 0);
+
+    return {
+      freeCash,
+      vaultMonthly: freeCash * 0.5,
+      investMonthly: freeCash * 0.3,
+      goalsMonthly: freeCash * 0.2,
+      goalProjection: freeCash * 0.2 * goalMonths,
+      goalMonths,
+    };
+  }, [planner]);
+
+  const applyProfile = (profile) => {
+    if (profile === "conservative") {
+      setForm((prev) => ({ ...prev, vaultAmount: "15", autoSaveAmount: "2", investmentAmount: "2" }));
+      return;
+    }
+
+    if (profile === "balanced") {
+      setForm((prev) => ({ ...prev, vaultAmount: "10", autoSaveAmount: "3", investmentAmount: "5" }));
+      return;
+    }
+
+    setForm((prev) => ({ ...prev, vaultAmount: "6", autoSaveAmount: "4", investmentAmount: "8" }));
+  };
+
+  const applySuggestedBudget = () => {
+    setForm((prev) => ({
+      ...prev,
+      vaultAmount: plannerSummary.vaultMonthly.toFixed(2),
+      autoSaveAmount: Math.max(plannerSummary.vaultMonthly / 10, 0.5).toFixed(2),
+      investmentAmount: plannerSummary.investMonthly.toFixed(2),
+      goalAmount: plannerSummary.goalsMonthly.toFixed(2),
+    }));
+  };
+
+  const runMonthlyRoutine = () =>
+    runAction("Monthly routine", async () => {
+      await executeAutoSave(form.autoSaveAmount);
+      await triggerInvestment(form.investmentAmount);
+      await rebalanceInvestment();
+    });
+
+  const downloadMonthlyReport = () => {
+    const now = new Date();
+    const monthLabel = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+    const sections = [];
+
+    const pushSection = (title, headers, rows) => {
+      sections.push(title);
+      sections.push(headers.map(csvEscape).join(","));
+      rows.forEach((row) => {
+        sections.push(row.map(csvEscape).join(","));
+      });
+      sections.push("");
+    };
+
+    pushSection("Summary", ["metric", "value"], [
+      ["wallet", user.addr || ""],
+      ["report_month", monthLabel],
+      ["vault_balance_flow", formatFlow(snapshot.vault)],
+      ["invested_balance_flow", formatFlow(snapshot.invested)],
+      ["goals_saved_flow", formatFlow(goalSavedTotal)],
+      ["goals_count", snapshot.goals.length],
+      ["saved_subscription_plans", subscriptionPlans.length],
+      ["autosave_enabled", snapshot.autoSaveEnabled ? "true" : "false"],
+    ]);
+
+    pushSection("Planner", ["field", "value"], [
+      ["income", planner.income],
+      ["expenses", planner.expenses],
+      ["safety_buffer", planner.safetyBuffer],
+      ["goal_months", planner.goalMonths],
+      ["free_cash", formatFlow(plannerSummary.freeCash)],
+      ["recommended_vault", formatFlow(plannerSummary.vaultMonthly)],
+      ["recommended_investment", formatFlow(plannerSummary.investMonthly)],
+      ["recommended_goals", formatFlow(plannerSummary.goalsMonthly)],
+      ["goal_projection", formatFlow(plannerSummary.goalProjection)],
+    ]);
+
+    pushSection(
+      "Goals",
+      ["goal_id", "saved_flow", "target_flow", "progress_percent"],
+      snapshot.goals.map((goal) => {
+        const progress = Math.min((Number(goal.saved) / Math.max(Number(goal.target), 1)) * 100, 100);
+        return [goal.id, formatFlow(goal.saved), formatFlow(goal.target), progress.toFixed(2)];
+      })
+    );
+
+    pushSection(
+      "Subscriptions",
+      ["plan_id", "amount_flow", "merchant", "status", "updated_at"],
+      subscriptionPlans.map((plan) => [plan.planId, plan.amount, plan.merchant, plan.status, plan.updatedAt || ""])
+    );
+
+    pushSection(
+      "RecentActivity",
+      ["timestamp", "action", "status", "details"],
+      activity.map((item) => [new Date(item.ts).toISOString(), item.label, item.status, item.details || ""])
+    );
+
+    const csvContent = sections.join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `flowos-consumer-report-${monthLabel}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const suggestedPlanId = useMemo(() => {
     if (subscriptionPlans.length === 0) {
@@ -305,6 +469,12 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-3">
           <button
+            onClick={downloadMonthlyReport}
+            className="bg-white/5 hover:bg-white/10 border border-white/10 text-white px-4 py-2.5 rounded-lg transition"
+          >
+            Download Monthly CSV
+          </button>
+          <button
             onClick={() => fetchDashboardData()}
             disabled={Boolean(activeAction)}
             className="bg-white/5 hover:bg-white/10 border border-white/10 text-white px-4 py-2.5 rounded-lg flex items-center gap-2 transition disabled:opacity-60"
@@ -350,6 +520,119 @@ export default function Dashboard() {
             <h2 className="text-xl font-semibold">Balance Trend</h2>
           </div>
           <BalanceTrend points={history} />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 mb-8">
+        <div className="bg-card border border-white/10 rounded-xl p-6 xl:col-span-2">
+          <div className="flex items-center gap-2 mb-4">
+            <Lightbulb size={18} className="text-primary" />
+            <h2 className="text-xl font-semibold">Consumer Smart Options</h2>
+          </div>
+          <p className="text-sm text-textMuted mb-3">Use a preset profile to quickly fill amounts based on your saving style.</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+            <button
+              type="button"
+              onClick={() => applyProfile("conservative")}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg px-4 py-2"
+            >
+              Conservative
+            </button>
+            <button
+              type="button"
+              onClick={() => applyProfile("balanced")}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg px-4 py-2"
+            >
+              Balanced
+            </button>
+            <button
+              type="button"
+              onClick={() => applyProfile("aggressive")}
+              className="bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg px-4 py-2"
+            >
+              Aggressive
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {["2", "5", "10"].map((amount) => (
+              <button
+                key={amount}
+                type="button"
+                onClick={() => setForm((prev) => ({ ...prev, vaultAmount: amount, autoSaveAmount: amount, investmentAmount: amount }))}
+                className="bg-primary/20 hover:bg-primary/30 text-white border border-primary/30 rounded-lg px-4 py-2"
+              >
+                Quick Fill {amount} FLOW
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="bg-card border border-white/10 rounded-xl p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <ShieldCheck size={18} className="text-primary" />
+            <h2 className="text-xl font-semibold">Safety Checks</h2>
+          </div>
+          <div className="space-y-2 text-sm">
+            <p className="text-textMuted">Wallet Connected: <span className="text-white">{user.loggedIn ? "Yes" : "No"}</span></p>
+            <p className="text-textMuted">AutoSave Status: <span className="text-white">{snapshot.autoSaveEnabled ? "Enabled" : "Disabled"}</span></p>
+            <p className="text-textMuted">Goal Count: <span className="text-white">{snapshot.goals.length}</span></p>
+            <p className="text-textMuted">Saved Plans: <span className="text-white">{subscriptionPlans.length}</span></p>
+          </div>
+          <button
+            disabled={Boolean(activeAction)}
+            onClick={runMonthlyRoutine}
+            className="w-full mt-4 bg-primary hover:bg-primaryHover text-black font-semibold rounded-lg px-4 py-2 disabled:opacity-60"
+          >
+            Run Monthly Routine
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-8">
+        <div className="bg-card border border-white/10 rounded-xl p-6">
+          <h2 className="text-xl font-semibold mb-4">Budget Planner</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+            <input value={planner.income} onChange={onPlannerChange("income")} placeholder="Monthly income" className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2" />
+            <input value={planner.expenses} onChange={onPlannerChange("expenses")} placeholder="Monthly expenses" className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2" />
+            <input value={planner.safetyBuffer} onChange={onPlannerChange("safetyBuffer")} placeholder="Safety buffer" className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2" />
+            <input value={planner.goalMonths} onChange={onPlannerChange("goalMonths")} placeholder="Goal horizon (months)" className="w-full bg-black/40 border border-white/10 rounded-lg px-3 py-2" />
+          </div>
+          <div className="text-sm text-textMuted space-y-1">
+            <p>Free cash/month: <span className="text-white">{formatFlow(plannerSummary.freeCash)} FLOW</span></p>
+            <p>Recommended Vault: <span className="text-white">{formatFlow(plannerSummary.vaultMonthly)} FLOW</span></p>
+            <p>Recommended Investment: <span className="text-white">{formatFlow(plannerSummary.investMonthly)} FLOW</span></p>
+            <p>Recommended Goals: <span className="text-white">{formatFlow(plannerSummary.goalsMonthly)} FLOW</span></p>
+            <p>Goal projection ({plannerSummary.goalMonths}m): <span className="text-white">{formatFlow(plannerSummary.goalProjection)} FLOW</span></p>
+          </div>
+          <button
+            type="button"
+            onClick={applySuggestedBudget}
+            className="mt-4 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg px-4 py-2"
+          >
+            Apply To Forms
+          </button>
+        </div>
+
+        <div className="bg-card border border-white/10 rounded-xl p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Clock3 size={18} className="text-primary" />
+            <h2 className="text-xl font-semibold">Recent Activity</h2>
+          </div>
+          {activity.length === 0 ? (
+            <p className="text-textMuted text-sm">No actions yet. Your latest dashboard actions will appear here.</p>
+          ) : (
+            <div className="space-y-2">
+              {activity.map((item, index) => (
+                <div key={`${item.ts}-${index}`} className="border border-white/10 rounded-lg px-3 py-2">
+                  <div className="flex justify-between items-center text-sm">
+                    <span>{item.label}</span>
+                    <span className={item.status === "success" ? "text-primary" : "text-red-400"}>{item.status}</span>
+                  </div>
+                  {item.details ? <p className="text-xs text-textMuted mt-1 break-all">{item.details}</p> : null}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -514,13 +797,19 @@ export default function Dashboard() {
                 async () => {
                   const planIdToStore = form.planId || suggestedPlanId;
                   await createSubscription(form.subscriptionAmount, form.merchant);
-                  await saveSubscriptionPlan({
-                    user: user.addr,
-                    planId: planIdToStore,
-                    merchant: form.merchant,
-                    amount: form.subscriptionAmount,
-                  });
-                  await fetchSubscriptionPlans();
+                  const synced = await runRegistrySync(
+                    () =>
+                      saveSubscriptionPlan({
+                        user: user.addr,
+                        planId: planIdToStore,
+                        merchant: form.merchant,
+                        amount: form.subscriptionAmount,
+                      }),
+                    "Subscription created on-chain, but backend plan registry is unreachable."
+                  );
+                  if (synced) {
+                    await fetchSubscriptionPlans();
+                  }
                   setForm((prev) => ({ ...prev, planId: String(Number(planIdToStore) + 1) }));
                 },
                 false
@@ -545,8 +834,13 @@ export default function Dashboard() {
                   async () => {
                     const selectedPlanId = form.planId || suggestedPlanId;
                     await executeSubscriptionPayment(selectedPlanId);
-                    await setSubscriptionPlanStatus({ user: user.addr, planId: selectedPlanId, status: "paid" });
-                    await fetchSubscriptionPlans();
+                    const synced = await runRegistrySync(
+                      () => setSubscriptionPlanStatus({ user: user.addr, planId: selectedPlanId, status: "paid" }),
+                      "Subscription payment executed on-chain, but backend plan registry is unreachable."
+                    );
+                    if (synced) {
+                      await fetchSubscriptionPlans();
+                    }
                   },
                   false
                 )
@@ -563,8 +857,13 @@ export default function Dashboard() {
                   async () => {
                     const selectedPlanId = form.planId || suggestedPlanId;
                     await cancelSubscription(selectedPlanId);
-                    await setSubscriptionPlanStatus({ user: user.addr, planId: selectedPlanId, status: "cancelled" });
-                    await fetchSubscriptionPlans();
+                    const synced = await runRegistrySync(
+                      () => setSubscriptionPlanStatus({ user: user.addr, planId: selectedPlanId, status: "cancelled" }),
+                      "Subscription cancelled on-chain, but backend plan registry is unreachable."
+                    );
+                    if (synced) {
+                      await fetchSubscriptionPlans();
+                    }
                   },
                   false
                 )
