@@ -1,0 +1,87 @@
+{
+	"contracts": {
+		"AutoSave": {
+			"source": "./contracts/AutoSave.cdc",
+			"aliases": {
+				"emulator": "f8d6e0586b0a20c7",
+				"testnet": "5b0ab25edd18b4a1"
+			}
+		},
+		"AutomationController": {
+			"source": "./contracts/AutomationController.cdc",
+			"aliases": {
+				"emulator": "f8d6e0586b0a20c7",
+				"testnet": "5b0ab25edd18b4a1"
+			}
+		},
+		"GoalVault": {
+			"source": "./contracts/GoalVault.cdc",
+			"aliases": {
+				"emulator": "f8d6e0586b0a20c7",
+				"testnet": "5b0ab25edd18b4a1"
+			}
+		},
+		"Investment": {
+			"source": "./contracts/Investment.cdc",
+			"aliases": {
+				"emulator": "f8d6e0586b0a20c7",
+				"testnet": "5b0ab25edd18b4a1"
+			}
+		},
+		"Subscription": {
+			"source": "./contracts/Subscription.cdc",
+			"aliases": {
+				"emulator": "f8d6e0586b0a20c7",
+				"testnet": "5b0ab25edd18b4a1"
+			}
+		},
+		"Vault": {
+			"source": "./contracts/Vault.cdc",
+			"aliases": {
+				"emulator": "f8d6e0586b0a20c7",
+				"testnet": "5b0ab25edd18b4a1"
+			}
+		}
+	},
+	"networks": {
+		"emulator": "127.0.0.1:3569",
+		"testnet": "access-testnet.onflow.org:9000"
+	},
+	"accounts": {
+		"emulator-account": {
+			"address": "f8d6e0586b0a20c7",
+			"key": "1111111111111111111111111111111111111111111111111111111111111111"
+		},
+		"testnet-account": {
+			"address": "5b0ab25edd18b4a1",
+			"key": {
+				"type": "hex",
+				"signatureAlgorithm": "ECDSA_secp256k1",
+				"hashAlgorithm": "SHA2_256",
+				"privateKey": "bca0a93986cd5bbb3d80c698a4efa1f34e86af3629e628e35bec3a2d308494e5"
+			}
+		}
+	},
+	"deployments": {
+		"emulator": {
+			"emulator-account": [
+				"Vault",
+				"AutoSave",
+				"GoalVault",
+				"Investment",
+				"Subscription",
+				"AutomationController"
+			]
+		},
+		"testnet": {
+			"testnet-account": [
+				"Vault",
+				"AutoSave",
+				"GoalVault",
+				"Investment",
+				"Subscription",
+				"AutomationController"
+			]
+		}
+	}
+}

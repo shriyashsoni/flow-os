@@ -1,0 +1,10 @@
+{
+  "name": "flowos-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm install --prefix frontend && npm install --prefix backend",
+    "start": "npm run start --prefix frontend",
+    "build": "npm run build --prefix frontend"
+  }
+}

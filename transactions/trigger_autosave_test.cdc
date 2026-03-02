@@ -1,0 +1,11 @@
+import AutomationController from 0x5b0ab25edd18b4a1
+
+transaction(user: Address, amount: UFix64) {
+  prepare(signer: auth(AddContract) &Account) {
+    let _ = signer
+  }
+
+  execute {
+    AutomationController.triggerAutoSave(user: user, amount: amount)
+  }
+}

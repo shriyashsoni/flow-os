@@ -1,0 +1,6 @@
+{
+  "buildCommand": "npm run build --prefix frontend",
+  "installCommand": "npm install",
+  "outputDirectory": "frontend/.next",
+  "framework": "nextjs"
+}
